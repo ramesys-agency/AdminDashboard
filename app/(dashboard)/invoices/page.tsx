@@ -11,14 +11,15 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Eye, Plus } from "lucide-react";
 
-const CURRENCY_SYMBOLS: Record<string, string> = { USD: "$", INR: "₹", EUR: "€", GBP: "£", AED: "د.إ" };
+import { formatInvoiceDate, formatMoney } from "@/lib/invoice/document";
+
 function formatAmount(amount: number, currency?: string | null) {
-  const sym = CURRENCY_SYMBOLS[(currency ?? "USD").toUpperCase()] ?? currency ?? "$";
-  return `${sym}${amount.toLocaleString()}`;
+  return formatMoney(amount, (currency ?? "INR").toUpperCase());
 }
 
 type InvoiceRow = {
   id: string;
+  invoiceNumber: string;
   amount: number;
   status: string;
   dueDate: string | null;
@@ -49,7 +50,18 @@ export default function InvoicesPage() {
     );
 
   const columns = [
-    { header: "ID", accessor: "id" as const },
+    {
+      header: "Invoice No.",
+      accessor: (row: InvoiceRow) => (
+        <Link href={`/invoices/${row.id}`} className="font-mono text-xs font-semibold hover:underline">
+          {row.invoiceNumber}
+        </Link>
+      ),
+    },
+    {
+      header: "Date",
+      accessor: (row: InvoiceRow) => formatInvoiceDate(row.createdAt),
+    },
     { header: "Amount", accessor: (row: InvoiceRow) => formatAmount(row.amount, row.payments?.[0]?.currency) },
     { header: "Status", accessor: (row: InvoiceRow) => <StatusBadge status={row.status} /> },
     ...(activeBusiness === "vydhra"
@@ -72,8 +84,7 @@ export default function InvoicesPage() {
         ]),
     {
       header: "Due Date",
-      accessor: (row: InvoiceRow) =>
-        row.dueDate ? new Date(row.dueDate).toLocaleDateString() : "N/A",
+      accessor: (row: InvoiceRow) => (row.dueDate ? formatInvoiceDate(row.dueDate) : "On receipt"),
     },
     {
       header: "Actions",

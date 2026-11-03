@@ -1,5 +1,6 @@
 import prisma from "@/lib/prisma";
 import { Prisma } from "@prisma/client";
+import { buildInvoiceDocument } from "./document";
 
 export type GetInvoicesParams = {
   page?: number;
@@ -27,6 +28,7 @@ export async function getInvoices({
     ...(search && {
       OR: [
         { id: { contains: search, mode: "insensitive" } },
+        { invoiceNumber: { contains: search, mode: "insensitive" } },
       ],
     }),
   };
@@ -83,6 +85,7 @@ export async function getInvoiceById(id: string) {
           courseEnrollment: {
             include: {
               course: true,
+              batch: true,
             },
           },
         },
@@ -90,4 +93,11 @@ export async function getInvoiceById(id: string) {
       },
     },
   });
+}
+
+/** Invoice record plus the computed, printable GST document. */
+export async function getInvoiceDocument(id: string) {
+  const invoice = await getInvoiceById(id);
+  if (!invoice) return null;
+  return { invoice, document: buildInvoiceDocument(invoice) };
 }

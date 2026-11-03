@@ -4,87 +4,106 @@ import React, { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { apiClient } from "@/lib/api-client";
+import { useBusiness } from "@/context/BusinessContext";
 import { toast } from "sonner";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+  formatInvoiceDate,
+  formatMoney,
+  type InvoiceDocument,
+} from "@/lib/invoice/document";
 import {
+  AlertTriangle,
   ArrowLeft,
-  Loader2,
+  ArrowUpRight,
   CreditCard,
   Download,
-  Send,
-  CheckCircle2,
-  AlertCircle,
-  FileText,
+  Loader2,
   Printer,
+  User,
 } from "lucide-react";
 
-type InvoiceDetail = {
+type InvoiceResponse = {
   id: string;
-  amount: number;
-  status: string;
-  dueDate: string | null;
-  createdAt: string;
-  business: {
-    name: string;
-    type: "IT_SERVICES" | "COURSE_SELLING";
-  };
-  project?: {
-    id: string;
-    name: string;
-    client: { name: string; email: string; company: string | null };
-  } | null;
-  payments: Array<{
-    id: string;
-    amount: number;
-    status: string;
-    createdAt: string;
-    method: string | null;
-    student?: { name: string; email: string } | null;
-    courseEnrollment?: {
-      id: string;
-      course: { name: string };
-    } | null;
-  }>;
+  project?: { id: string; client?: { id: string } | null } | null;
+  payments: Array<{ id: string; studentId: string | null }>;
+  document: InvoiceDocument;
 };
 
+const STATUS_BADGE: Record<
+  InvoiceDocument["status"],
+  { variant: "success" | "warning" | "destructive" | "outline"; label: string }
+> = {
+  PAID: { variant: "success", label: "Paid" },
+  PENDING: { variant: "warning", label: "Payment pending" },
+  OVERDUE: { variant: "destructive", label: "Overdue" },
+  CANCELLED: { variant: "outline", label: "Cancelled" },
+};
+
+const PAPER_STATUS: Record<InvoiceDocument["status"], string> = {
+  PAID: "border-emerald-600 text-emerald-700",
+  PENDING: "border-amber-600 text-amber-700",
+  OVERDUE: "border-rose-600 text-rose-700",
+  CANCELLED: "border-slate-500 text-slate-600",
+};
+
+const SUPPLY_LABEL: Record<InvoiceDocument["supplyType"], string> = {
+  INTRA_STATE: "Intra-state supply",
+  INTER_STATE: "Inter-state supply",
+  EXPORT: "Export of services (zero-rated)",
+};
+
+function FieldLabel({ children }: { children: React.ReactNode }) {
+  return (
+    <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+      {children}
+    </p>
+  );
+}
+
 export default function InvoiceDetailPage() {
-  const { id } = useParams();
-  const [invoice, setInvoice] = useState<InvoiceDetail | null>(null);
+  const { id } = useParams<{ id: string }>();
+  const { activeBusiness } = useBusiness();
+  const [invoice, setInvoice] = useState<InvoiceResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [downloading, setDownloading] = useState(false);
 
   useEffect(() => {
-    if (id) {
-      setLoading(true);
-      // Try fetching from the vydhra endpoint first (standard for this portal)
-      apiClient
-        .get<InvoiceDetail>(`/vydhra/invoices/${id}`)
-        .then(setInvoice)
-        .catch(() => {
-          // Fallback to ramesys if vydhra fails
-          return apiClient
-            .get<InvoiceDetail>(`/ramesys/invoices/${id}`)
-            .then(setInvoice);
-        })
-        .catch((err) => {
-          toast.error("Failed to load invoice.");
-        })
-        .finally(() => setLoading(false));
-    }
-  }, [id]);
+    if (!id) return;
+    setLoading(true);
+    apiClient
+      .get<InvoiceResponse>(`/${activeBusiness}/invoices/${id}`)
+      .then(setInvoice)
+      .catch(() => toast.error("Failed to load invoice."))
+      .finally(() => setLoading(false));
+  }, [id, activeBusiness]);
 
-  const handleDownloadPDF = () => {
-    window.print();
+  const handleDownload = async () => {
+    if (!invoice) return;
+    setDownloading(true);
+    try {
+      // Auth is a Bearer token, so the PDF is fetched as a blob rather than linked.
+      const token = localStorage.getItem("accessToken");
+      const res = await fetch(`/api/invoices/${invoice.id}/pdf`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const url = URL.createObjectURL(await res.blob());
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${invoice.document.number.replace(/\//g, "-")}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      toast.success("Invoice downloaded.");
+    } catch {
+      toast.error("Could not generate the PDF. Please try again.");
+    } finally {
+      setDownloading(false);
+    }
   };
 
   if (loading) {
@@ -106,341 +125,330 @@ export default function InvoiceDetailPage() {
     );
   }
 
-  const isPaid = invoice.status === "PAID";
-  const isPending = invoice.status === "PENDING";
-  const isOverdue =
-    isPending && invoice.dueDate && new Date(invoice.dueDate) < new Date();
-  const isVydhra = invoice.business.type === "COURSE_SELLING";
-
-  // Determine dynamic billing info
-  const clientName = isVydhra
-    ? invoice.payments[0]?.student?.name || "N/A"
-    : invoice.project?.client.name || "N/A";
-
-  const clientEmail = isVydhra
-    ? invoice.payments[0]?.student?.email || "No email recorded"
-    : invoice.project?.client.email || "No email recorded";
-
-  const description = isVydhra
-    ? invoice.payments[0]?.courseEnrollment?.course.name || "Course Fees"
-    : invoice.project?.name || "Service Charges";
+  const doc = invoice.document;
+  const { seller, buyer, currency } = doc;
+  const money = (n: number) => formatMoney(n, currency);
+  const status = STATUS_BADGE[doc.status];
+  const studentId = invoice.payments.find((p) => p.studentId)?.studentId;
+  const customerHref =
+    doc.businessType === "COURSE_SELLING"
+      ? studentId && `/students/${studentId}`
+      : invoice.project?.client?.id && `/clients/${invoice.project.client.id}`;
+  const sellerContact = [seller.email, seller.phone, seller.website].filter(Boolean);
 
   return (
     <div className="max-w-6xl mx-auto space-y-6 pb-10 print:max-w-none print:p-0 print:m-0">
-      <div className="flex items-center justify-between print:hidden">
-        <div className="flex items-center gap-4">
+      {/* Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 print:hidden">
+        <div className="flex items-center gap-3 min-w-0">
           <Link href="/invoices">
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-8 w-8 p-0 border border-slate-200 text-slate-500 hover:text-slate-900"
-            >
+            <Button variant="outline" size="sm" className="h-8 w-8 p-0" aria-label="Back to invoices">
               <ArrowLeft className="h-4 w-4" />
             </Button>
           </Link>
-          <h1 className="text-2xl font-bold tracking-tight">Invoice Details</h1>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h1 className="text-xl font-bold tracking-tight truncate">{doc.number}</h1>
+              <Badge variant={status.variant}>{status.label}</Badge>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              {doc.title} · Issued {formatInvoiceDate(doc.issueDate)} · {buyer.name}
+            </p>
+          </div>
         </div>
         <div className="flex gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            className="flex items-center gap-2"
-            onClick={() => window.print()}
-          >
+          <Button variant="outline" size="sm" className="gap-2" onClick={() => window.print()}>
             <Printer className="h-4 w-4" />
             Print
           </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            className="flex items-center gap-2"
-            onClick={handleDownloadPDF}
-          >
-            <Download className="h-4 w-4" />
+          <Button size="sm" className="gap-2" onClick={handleDownload} disabled={downloading}>
+            {downloading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
             Download PDF
           </Button>
-          {!isPaid && (
-            <Button
-              size="sm"
-              className="flex items-center gap-2 bg-slate-900 border-none transition-all hover:bg-slate-800"
-            >
-              <Send className="h-4 w-4" />
-              Send to Client
-            </Button>
-          )}
         </div>
       </div>
 
-      {/* Main Invoice Document */}
-      <Card className="border shadow-2xl overflow-hidden bg-white print:shadow-none print:border-none">
-        {/* Invoice Header */}
-        <div className="p-12 border-b bg-slate-50/50 flex flex-col md:flex-row justify-between items-start gap-8 print:bg-white print:p-8">
-          <div className="space-y-4">
-            <div className="h-12 w-auto flex items-center gap-2 text-slate-900 font-black text-2xl tracking-tighter">
-              <div className="h-10 w-10 bg-slate-900 rounded-xl flex items-center justify-center text-white print:bg-black">
-                <FileText className="h-6 w-6" />
-              </div>
-              {invoice.business.name.toUpperCase()}
-            </div>
-            <div className="space-y-1">
-              <p className="text-[10px] text-muted-foreground uppercase font-black tracking-widest">
-                Billing From
-              </p>
-              <p className="text-sm font-bold">{invoice.business.name} Inc.</p>
-              <p className="text-xs text-muted-foreground">
-                {isVydhra
-                  ? "123 Education Square, Learning Hub"
-                  : "456 Tech Avenue, Innovation Block"}
-                <br />
-                Mumbai, MH 400001
-              </p>
-            </div>
-          </div>
-
-          <div className="text-left md:text-right space-y-4">
-            <div className="space-y-1">
-              <h2 className="text-4xl font-black text-slate-900 uppercase">
-                INVOICE
-              </h2>
-              <p className="text-xs font-mono text-muted-foreground font-bold">
-                #{invoice.id.toUpperCase()}
-              </p>
-            </div>
-            <div className="flex flex-col md:items-end gap-1">
-              <Badge
-                className={
-                  isPaid
-                    ? "bg-emerald-500 hover:bg-emerald-500"
-                    : isOverdue
-                      ? "bg-rose-500 hover:bg-rose-500"
-                      : "bg-amber-500 hover:bg-amber-500"
-                }
-              >
-                {isPaid
-                  ? "PAID IN FULL"
-                  : isOverdue
-                    ? "OVERDUE"
-                    : "PAYMENT PENDING"}
-              </Badge>
-              <p className="text-[10px] text-muted-foreground uppercase font-bold tracking-widest mt-1">
-                Generated: {new Date(invoice.createdAt).toLocaleDateString()}
-              </p>
-            </div>
+      {doc.warnings.length > 0 && (
+        <div className="flex gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm print:hidden">
+          <AlertTriangle className="h-5 w-5 shrink-0 text-amber-600" />
+          <div className="space-y-1">
+            <p className="font-semibold">Issuer details are incomplete</p>
+            <ul className="list-disc pl-4 text-muted-foreground space-y-0.5">
+              {doc.warnings.map((w) => (
+                <li key={w}>{w}</li>
+              ))}
+            </ul>
+            <p className="text-muted-foreground">
+              Set these environment variables on the server and redeploy (see <code>.env.example</code>).
+            </p>
           </div>
         </div>
+      )}
 
-        {/* Billing Details */}
-        <div className="grid grid-cols-1 md:grid-cols-2 p-12 gap-12 bg-white print:p-8 print:gap-4">
-          <div className="space-y-2">
-            <p className="text-[10px] text-muted-foreground uppercase font-black tracking-widest">
-              Bill To
-            </p>
-            <p className="text-lg font-bold text-slate-900 leading-tight">
-              {clientName}
-            </p>
-            <p className="text-sm text-slate-600">
-              {!isVydhra && invoice.project?.client.company && (
-                <>
-                  {invoice.project.client.company}
-                  <br />
-                </>
-              )}
-              {clientEmail}
-            </p>
-          </div>
-          <div className="grid grid-cols-2 gap-8 md:text-right print:gap-4">
-            <div className="space-y-1">
-              <p className="text-[10px] text-muted-foreground uppercase font-black tracking-widest">
-                {isVydhra ? "Enrollment ID" : "Project ID"}
-              </p>
-              <p className="text-sm font-bold text-slate-900">
-                {isVydhra
-                  ? invoice.payments[0]?.courseEnrollment?.id || "N/A"
-                  : invoice.project?.id || "N/A"}
-              </p>
-            </div>
-            <div className="space-y-1">
-              <p className="text-[10px] text-muted-foreground uppercase font-black tracking-widest">
-                Due Date
-              </p>
-              <p className="text-sm font-bold text-slate-900">
-                {invoice.dueDate
-                  ? new Date(invoice.dueDate).toLocaleDateString()
-                  : "Upon Receipt"}
-              </p>
-            </div>
-          </div>
-        </div>
-
-        {/* Invoice Items Table */}
-        <div className="px-12 pb-12 print:px-8 print:pb-8">
-          <div className="border rounded-2xl overflow-hidden print:border-slate-200">
-            <Table>
-              <TableHeader>
-                <TableRow className="bg-slate-50 hover:bg-slate-50 print:bg-slate-100">
-                  <TableHead className="px-6 py-4 font-bold text-slate-900 uppercase text-[10px] tracking-widest">
-                    Description
-                  </TableHead>
-                  <TableHead className="px-6 py-4 font-bold text-slate-900 uppercase text-[10px] tracking-widest text-center">
-                    Qty
-                  </TableHead>
-                  <TableHead className="px-6 py-4 font-bold text-slate-900 uppercase text-[10px] tracking-widest text-right">
-                    Unit Price
-                  </TableHead>
-                  <TableHead className="px-6 py-4 font-bold text-slate-900 uppercase text-[10px] tracking-widest text-right">
-                    Amount
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                <TableRow className="border-b transition-none">
-                  <TableCell className="px-6 py-8 print:py-4">
-                    <p className="font-bold text-slate-900">{description}</p>
-                    <p className="text-xs text-muted-foreground mt-1">
-                      {isVydhra
-                        ? "Course enrollment and platform access fees."
-                        : "Professional IT services as per agreement."}
-                    </p>
-                  </TableCell>
-                  <TableCell className="px-6 py-8 text-center font-bold text-slate-600 print:py-4">
-                    1
-                  </TableCell>
-                  <TableCell className="px-6 py-8 text-right font-bold text-slate-600 print:py-4">
-                    ${invoice.amount.toLocaleString()}
-                  </TableCell>
-                  <TableCell className="px-6 py-8 text-right font-black text-slate-900 print:py-4">
-                    ${invoice.amount.toLocaleString()}
-                  </TableCell>
-                </TableRow>
-              </TableBody>
-            </Table>
-
-            {/* Totals Section */}
-            <div className="flex flex-col items-end p-8 bg-slate-50/30 gap-4 print:bg-transparent print:p-4">
-              <div className="w-full md:w-1/2 space-y-3">
-                <div className="flex justify-between text-sm text-slate-500 font-medium">
-                  <span>Subtotal</span>
-                  <span>${invoice.amount.toLocaleString()}</span>
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_300px] print:block">
+        {/* Invoice paper — always light, it is a document */}
+        <div className="print-area overflow-x-auto rounded-xl border bg-white text-slate-900 shadow-sm print:border-none print:shadow-none print:overflow-visible">
+          <div className="h-1.5 bg-indigo-600 rounded-t-xl print:rounded-none" />
+          <div className="min-w-[640px] p-8 sm:p-10 space-y-8 print:min-w-0 print:p-0 print:pt-6">
+            {/* Header */}
+            <div className="flex justify-between gap-8">
+              <div className="space-y-1 text-sm">
+                <p className="text-xl font-bold">{seller.name}</p>
+                {seller.addressLines.map((l) => (
+                  <p key={l} className="text-slate-600">{l}</p>
+                ))}
+                {seller.state && <p className="text-slate-600">{seller.state}, India</p>}
+                <div className="pt-2 space-y-0.5">
+                  {seller.gstin && (
+                    <p><span className="font-semibold">GSTIN:</span> {seller.gstin}</p>
+                  )}
+                  {seller.pan && (
+                    <p><span className="font-semibold">PAN:</span> {seller.pan}</p>
+                  )}
                 </div>
-                <div className="flex justify-between text-sm text-slate-500 font-medium pb-4 border-b">
-                  <span>Tax (0.00%)</span>
-                  <span>$0.00</span>
-                </div>
-                <div className="flex justify-between text-xl font-black text-slate-900 pt-2 print:text-lg">
-                  <span>Total Amount</span>
-                  <span>${invoice.amount.toLocaleString()}</span>
-                </div>
-
-                {isPaid ? (
-                  <div className="mt-6 flex items-center justify-center gap-2 p-2 bg-emerald-50 text-emerald-700 rounded-lg border border-emerald-100 font-bold text-[10px] uppercase tracking-widest print:border-none print:px-0 print:justify-end">
-                    <CheckCircle2 className="h-3 w-3" />
-                    Fully Paid - No Balance Due
-                  </div>
-                ) : (
-                  <div className="mt-6 flex items-center justify-center gap-2 p-2 bg-amber-50 text-amber-700 rounded-lg border border-amber-100 font-bold text-[10px] uppercase tracking-widest print:border-none print:px-0 print:justify-end">
-                    <AlertCircle className="h-3 w-3" />
-                    Balance Due - Urgent Payment Required
-                  </div>
+                {sellerContact.length > 0 && (
+                  <p className="text-slate-500 text-xs pt-1">{sellerContact.join(" · ")}</p>
                 )}
               </div>
+              <div className="text-right shrink-0">
+                <p className="text-2xl font-black tracking-wide">{doc.title.toUpperCase()}</p>
+                <p className="text-xs text-slate-500">{doc.copyLabel}</p>
+                <span
+                  className={`mt-3 inline-block rounded border-2 px-2.5 py-0.5 text-xs font-black uppercase tracking-widest ${PAPER_STATUS[doc.status]}`}
+                >
+                  {doc.status}
+                </span>
+              </div>
             </div>
-          </div>
 
-          <div className="mt-8 text-center text-[10px] text-muted-foreground uppercase font-bold tracking-widest print:mt-12">
-            This is a computer generated document. No signature required.
+            {/* Particulars */}
+            <div className="grid grid-cols-5 divide-x rounded-lg border text-sm">
+              {[
+                ["Invoice No.", doc.number],
+                ["Invoice Date", formatInvoiceDate(doc.issueDate)],
+                ["Due Date", doc.dueDate ? formatInvoiceDate(doc.dueDate) : "On receipt"],
+                ["Place of Supply", doc.placeOfSupply],
+                ["Reverse Charge", doc.reverseCharge ? "Yes" : "No"],
+              ].map(([label, value]) => (
+                <div key={label} className="p-3 space-y-0.5">
+                  <FieldLabel>{label}</FieldLabel>
+                  <p className="font-semibold break-words">{value}</p>
+                </div>
+              ))}
+            </div>
+
+            {/* Parties */}
+            <div className="grid grid-cols-2 gap-4 text-sm">
+              <div className="rounded-lg bg-slate-50 p-4 space-y-0.5">
+                <FieldLabel>Billed To</FieldLabel>
+                <p className="text-base font-bold">{buyer.name}</p>
+                {buyer.company && <p>{buyer.company}</p>}
+                {buyer.addressLines.map((l) => (
+                  <p key={l}>{l}</p>
+                ))}
+                {buyer.email && <p className="text-slate-600">{buyer.email}</p>}
+                {buyer.phone && <p className="text-slate-600">{buyer.phone}</p>}
+                {buyer.country && <p className="text-slate-600">{buyer.country}</p>}
+                <p className="pt-1 text-slate-500">GSTIN: {buyer.gstin ?? "Unregistered"}</p>
+              </div>
+              <div className="rounded-lg bg-slate-50 p-4 space-y-0.5">
+                <FieldLabel>Supply Details</FieldLabel>
+                <p><span className="font-semibold">Type:</span> {SUPPLY_LABEL[doc.supplyType]}</p>
+                <p><span className="font-semibold">Currency:</span> {currency}</p>
+                <p>
+                  <span className="font-semibold">Reference:</span>{" "}
+                  <span className="font-mono text-xs">{doc.id}</span>
+                </p>
+              </div>
+            </div>
+
+            {/* Line items */}
+            <table className="w-full text-sm border rounded-lg overflow-hidden">
+              <thead>
+                <tr className="bg-slate-900 text-white text-[10px] uppercase tracking-wider">
+                  <th className="p-3 text-center w-10">#</th>
+                  <th className="p-3 text-left">Description of Service</th>
+                  <th className="p-3 text-center">SAC</th>
+                  <th className="p-3 text-center">Qty</th>
+                  <th className="p-3 text-right">Rate</th>
+                  <th className="p-3 text-right">Taxable Value</th>
+                </tr>
+              </thead>
+              <tbody>
+                {doc.lines.map((line, i) => (
+                  <tr key={i} className="border-t align-top">
+                    <td className="p-3 text-center text-slate-500">{i + 1}</td>
+                    <td className="p-3">
+                      <p className="font-semibold">{line.description}</p>
+                      {line.detail && <p className="text-xs text-slate-500 mt-0.5">{line.detail}</p>}
+                    </td>
+                    <td className="p-3 text-center font-mono text-xs">{line.sac}</td>
+                    <td className="p-3 text-center">{line.quantity} {line.unit}</td>
+                    <td className="p-3 text-right tabular-nums">{money(line.rate)}</td>
+                    <td className="p-3 text-right font-semibold tabular-nums">{money(line.taxableValue)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+
+            {/* Words + totals */}
+            <div className="flex justify-between gap-8 text-sm">
+              <div className="flex-1 self-start rounded-lg bg-slate-50 p-4 space-y-1">
+                <FieldLabel>Amount in Words</FieldLabel>
+                <p className="font-semibold">{doc.amountInWords}</p>
+              </div>
+              <div className="w-72 space-y-1.5 tabular-nums">
+                <div className="flex justify-between text-slate-600">
+                  <span>Taxable Value</span>
+                  <span>{money(doc.taxableValue)}</span>
+                </div>
+                {doc.tax.map((t) => (
+                  <div key={t.label} className="flex justify-between text-slate-600">
+                    <span>{t.label} @ {t.rate}%</span>
+                    <span>{money(t.amount)}</span>
+                  </div>
+                ))}
+                <div className="flex justify-between border-t-2 border-slate-900 pt-2 text-lg font-black">
+                  <span>Total</span>
+                  <span>{money(doc.total)}</span>
+                </div>
+                <div className="flex justify-between text-slate-600">
+                  <span>Amount Paid</span>
+                  <span>{money(doc.amountPaid)}</span>
+                </div>
+                <div className="flex justify-between font-bold">
+                  <span>Balance Due</span>
+                  <span>{money(doc.balanceDue)}</span>
+                </div>
+              </div>
+            </div>
+
+            {doc.notes.length > 0 && (
+              <div className="space-y-1 text-sm">
+                <FieldLabel>Notes</FieldLabel>
+                <ul className="list-disc pl-5 text-slate-700 space-y-0.5">
+                  {doc.notes.map((n) => (
+                    <li key={n}>{n}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {/* Declaration + signatory */}
+            <div className="flex items-end justify-between gap-8 border-t pt-6 text-sm">
+              <div className="max-w-sm space-y-1">
+                <FieldLabel>Declaration</FieldLabel>
+                <p className="text-slate-600 text-xs">
+                  We declare that this invoice shows the actual price of the services described and that all
+                  particulars are true and correct.
+                </p>
+              </div>
+              <div className="w-52 text-center">
+                <p className="font-semibold">For {seller.name}</p>
+                <p className="mt-10 border-t border-slate-900 pt-1 text-xs">Authorised Signatory</p>
+              </div>
+            </div>
+            <p className="text-center text-[10px] text-slate-400">This is a computer-generated invoice.</p>
           </div>
         </div>
-      </Card>
 
-      {/* Linked Payments Tabs */}
-      <Tabs defaultValue="payments" className="w-full print:hidden">
-        <TabsList className="grid w-48 text-left mb-4 shadow-none bg-transparent h-auto">
-          <TabsTrigger
-            value="payments"
-            className="justify-start px-0 font-black text-xs uppercase tracking-widest border-b-2 data-[state=active]:border-slate-900 rounded-none bg-transparent"
-          >
-            Payment History
-          </TabsTrigger>
-        </TabsList>
-        <TabsContent value="payments" className="mt-0">
-          <Card className="border shadow-none overflow-hidden bg-white/50 backdrop-blur-sm">
-            <Table>
-              <TableHeader>
-                <TableRow className="bg-slate-50/50">
-                  <TableHead className="px-6 py-4 font-bold text-[10px] uppercase tracking-widest">
-                    Ref ID
-                  </TableHead>
-                  <TableHead className="px-6 py-4 font-bold text-[10px] uppercase tracking-widest">
-                    Amount
-                  </TableHead>
-                  <TableHead className="px-6 py-4 font-bold text-[10px] uppercase tracking-widest">
-                    Method
-                  </TableHead>
-                  <TableHead className="px-6 py-4 font-bold text-[10px] uppercase tracking-widest">
-                    Status
-                  </TableHead>
-                  <TableHead className="px-6 py-4 font-bold text-[10px] uppercase tracking-widest text-right">
-                    Date
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {invoice.payments.length === 0 ? (
-                  <TableRow>
-                    <TableCell
-                      colSpan={5}
-                      className="text-center py-12 text-muted-foreground italic"
-                    >
-                      No payments recorded for this invoice yet.
-                    </TableCell>
-                  </TableRow>
-                ) : (
-                  invoice.payments.map((p) => (
-                    <TableRow
-                      key={p.id}
-                      className="hover:bg-slate-50/50 border-b"
-                    >
-                      <TableCell className="px-6 py-4 font-mono text-xs">
-                        {p.id.slice(-8).toUpperCase()}
-                      </TableCell>
-                      <TableCell className="px-6 py-4 font-bold text-slate-900">
-                        ${p.amount.toLocaleString()}
-                      </TableCell>
-                      <TableCell className="px-6 py-4">
-                        <div className="flex items-center gap-1 text-sm text-slate-600">
-                          <CreditCard className="h-3 w-3" />
-                          {p.method?.replace("_", " ") || "N/A"}
-                        </div>
-                      </TableCell>
-                      <TableCell className="px-6 py-4">
-                        <Badge
-                          variant={
-                            p.status === "COMPLETED" ? "default" : "outline"
-                          }
-                          className={
-                            p.status === "COMPLETED"
-                              ? "bg-emerald-500"
-                              : "bg-amber-500"
-                          }
-                        >
-                          {p.status}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="px-6 py-4 text-right text-slate-500 font-medium">
-                        {new Date(p.createdAt).toLocaleDateString()}
-                      </TableCell>
-                    </TableRow>
-                  ))
-                )}
-              </TableBody>
-            </Table>
+        {/* Sidebar */}
+        <aside className="space-y-4 print:hidden">
+          <Card className="p-5 space-y-4">
+            <div>
+              <p className="text-xs font-medium text-muted-foreground">Balance due</p>
+              <p className="text-3xl font-bold tabular-nums tracking-tight">{money(doc.balanceDue)}</p>
+            </div>
+            <div className="space-y-2 text-sm">
+              {[
+                ["Invoice total", money(doc.total)],
+                ["Paid", money(doc.amountPaid)],
+                ["GST", money(doc.taxTotal)],
+                ["Due date", doc.dueDate ? formatInvoiceDate(doc.dueDate) : "On receipt"],
+              ].map(([label, value]) => (
+                <div key={label} className="flex justify-between">
+                  <span className="text-muted-foreground">{label}</span>
+                  <span className="font-medium tabular-nums">{value}</span>
+                </div>
+              ))}
+            </div>
+            {doc.total > 0 && (
+              <div className="h-1.5 rounded-full bg-muted overflow-hidden" aria-hidden>
+                <div
+                  className="h-full bg-emerald-500"
+                  style={{ width: `${Math.min(100, (doc.amountPaid / doc.total) * 100)}%` }}
+                />
+              </div>
+            )}
           </Card>
-        </TabsContent>
-      </Tabs>
 
-      {/* Global CSS for Print */}
+          <Card className="p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <p className="text-sm font-semibold flex items-center gap-2">
+                <User className="h-4 w-4 text-muted-foreground" />
+                {doc.businessType === "COURSE_SELLING" ? "Student" : "Client"}
+              </p>
+              {customerHref && (
+                <Link
+                  href={customerHref}
+                  className="text-xs text-primary inline-flex items-center gap-0.5 hover:underline"
+                >
+                  View <ArrowUpRight className="h-3 w-3" />
+                </Link>
+              )}
+            </div>
+            <div className="text-sm space-y-0.5">
+              <p className="font-medium">{buyer.name}</p>
+              {buyer.company && <p className="text-muted-foreground">{buyer.company}</p>}
+              {buyer.email && <p className="text-muted-foreground break-all">{buyer.email}</p>}
+              {buyer.phone && <p className="text-muted-foreground">{buyer.phone}</p>}
+            </div>
+          </Card>
+
+          <Card className="p-5 space-y-3">
+            <p className="text-sm font-semibold flex items-center gap-2">
+              <CreditCard className="h-4 w-4 text-muted-foreground" />
+              Payments
+            </p>
+            {doc.payments.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No payments recorded yet.</p>
+            ) : (
+              <ul className="divide-y -mx-1">
+                {doc.payments.map((p) => (
+                  <li key={p.id}>
+                    <Link
+                      href={`/payments/${p.id}`}
+                      className="flex items-center justify-between gap-3 rounded-md px-1 py-2.5 hover:bg-muted/50"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium tabular-nums">{formatMoney(p.amount, p.currency)}</p>
+                        <p className="text-xs text-muted-foreground truncate">
+                          {formatInvoiceDate(p.date)} · {p.method}
+                        </p>
+                      </div>
+                      <Badge
+                        variant={
+                          p.status === "COMPLETED" ? "success" : p.status === "FAILED" ? "destructive" : "warning"
+                        }
+                      >
+                        {p.status.toLowerCase()}
+                      </Badge>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+        </aside>
+      </div>
+
+      {/* Print only the invoice paper */}
       <style jsx global>{`
         @media print {
+          @page {
+            size: A4;
+            margin: 14mm;
+          }
           body * {
             visibility: hidden;
           }
@@ -453,20 +461,6 @@ export default function InvoiceDetailPage() {
             left: 0;
             top: 0;
             width: 100%;
-          }
-          .no-print {
-            display: none !important;
-          }
-          @page {
-            size: auto;
-            margin: 15mm;
-          }
-          header,
-          footer,
-          aside,
-          nav,
-          .print\\:hidden {
-            display: none !important;
           }
         }
       `}</style>

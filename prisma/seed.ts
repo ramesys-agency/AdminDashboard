@@ -7,6 +7,7 @@ import {
   BatchStatus,
 } from "@prisma/client";
 import prisma from "../lib/prisma";
+import { assignInvoiceNumber } from "../lib/invoice/numbering";
 import bcrypt from "bcryptjs";
 import { coursesData } from "./data/courses";
 
@@ -26,6 +27,7 @@ async function main() {
   console.log("🧹 Cleaning up database...");
   await prisma.payment.deleteMany({});
   await prisma.invoice.deleteMany({});
+  await prisma.invoiceCounter.deleteMany({});
   await prisma.courseEnrollment.deleteMany({});
   await prisma.courseBatch.deleteMany({});
   await prisma.project.deleteMany({});
@@ -330,6 +332,7 @@ async function main() {
   const inv1 = await prisma.invoice.create({
     data: {
       businessId: vydhra.id,
+      invoiceNumber: await assignInvoiceNumber(prisma, vydhra.id),
       amount: 40500, // 45000 - 10%
       status: "PAID",
       dueDate: new Date(),
@@ -362,6 +365,7 @@ async function main() {
   const inv2 = await prisma.invoice.create({
     data: {
       businessId: vydhra.id,
+      invoiceNumber: await assignInvoiceNumber(prisma, vydhra.id),
       amount: 40500,
       status: "PAID",
       dueDate: new Date(),
@@ -394,6 +398,7 @@ async function main() {
   const inv3 = await prisma.invoice.create({
     data: {
       businessId: vydhra.id,
+      invoiceNumber: await assignInvoiceNumber(prisma, vydhra.id),
       amount: 499, // AI Agents $599 - $100 flat coupon
       status: "PAID",
       dueDate: new Date(),
@@ -426,6 +431,7 @@ async function main() {
   const inv4 = await prisma.invoice.create({
     data: {
       businessId: vydhra.id,
+      invoiceNumber: await assignInvoiceNumber(prisma, vydhra.id),
       amount: 25000,
       status: "PENDING",
       dueDate: new Date("2025-05-01"),

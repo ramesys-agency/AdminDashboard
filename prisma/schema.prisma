@@ -31,6 +31,7 @@ model Business {
   courses          Course[]
   enquiries        Enquiry[]
   invoices         Invoice[]
+  invoiceCounters  InvoiceCounter[]
   payments         Payment[]
   projects         Project[]
   students         Student[]
@@ -73,47 +74,62 @@ model Project {
 }
 
 model Invoice {
-  id          String    @id @default(cuid())
-  businessId  String
-  projectId   String?
-  amount      Float
-  status      String
-  invoiceLink String?
-  dueDate     DateTime?
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
-  createdBy   String?
-  updatedBy   String?
-  business    Business  @relation(fields: [businessId], references: [id])
-  project     Project?  @relation(fields: [projectId], references: [id])
-  payments    Payment[]
+  id            String    @id @default(cuid())
+  // Rule 46 (CGST Rules): consecutive per business per financial year,
+  // e.g. VYD/26-27/0001. Assigned once from InvoiceCounter, never changed.
+  invoiceNumber String    @unique
+  businessId    String
+  projectId     String?
+  amount        Float
+  status        String
+  invoiceLink   String?
+  dueDate       DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  createdBy     String?
+  updatedBy     String?
+  business      Business  @relation(fields: [businessId], references: [id])
+  project       Project?  @relation(fields: [projectId], references: [id])
+  payments      Payment[]
+}
+
+// Last invoice number issued per business per Indian financial year ("26-27").
+// Incremented atomically with INSERT … ON CONFLICT (see lib/invoice/numbering).
+model InvoiceCounter {
+  businessId    String
+  financialYear String
+  lastNumber    Int      @default(0)
+  updatedAt     DateTime @updatedAt
+  business      Business @relation(fields: [businessId], references: [id])
+
+  @@id([businessId, financialYear])
 }
 
 model Student {
-  id               String             @id @default(cuid())
-  businessId       String
-  name             String
-  email            String             @unique
-  phone            String?
-  country          String?
+  id                String             @id @default(cuid())
+  businessId        String
+  name              String
+  email             String             @unique
+  phone             String?
+  country           String?
   // Student referral program: null override fields fall back to ReferralSettings
-  referralCode     String?            @unique
-  discountType     DiscountType?
-  discountValue    Float?
-  commissionType   CommissionType?
-  commissionValue  Float?
-  totalEarned      Float              @default(0)
-  totalPaid        Float              @default(0)
-  additionalAmount Float              @default(0)
-  createdAt        DateTime           @default(now())
-  updatedAt        DateTime           @updatedAt
-  createdBy        String?
-  updatedBy        String?
-  enrollments      CourseEnrollment[]
-  payments         Payment[]          @relation("StudentPayments")
-  referredPayments Payment[]          @relation("ReferrerStudentPayments")
+  referralCode      String?            @unique
+  discountType      DiscountType?
+  discountValue     Float?
+  commissionType    CommissionType?
+  commissionValue   Float?
+  totalEarned       Float              @default(0)
+  totalPaid         Float              @default(0)
+  additionalAmount  Float              @default(0)
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+  createdBy         String?
+  updatedBy         String?
+  enrollments       CourseEnrollment[]
+  payments          Payment[]          @relation("StudentPayments")
+  referredPayments  Payment[]          @relation("ReferrerStudentPayments")
   commissionCredits CommissionCredit[] @relation("StudentCommissionCredits")
-  business         Business           @relation(fields: [businessId], references: [id])
+  business          Business           @relation(fields: [businessId], references: [id])
 }
 
 model Course {
@@ -192,23 +208,23 @@ model CourseEnrollment {
 }
 
 model Agent {
-  id               String         @id @default(cuid())
-  businessId       String
-  name             String
-  email            String         @unique
-  phone            String?
-  code             String         @unique
-  createdAt        DateTime       @default(now())
-  updatedAt        DateTime       @updatedAt
-  createdBy        String?
-  updatedBy        String?
-  additionalAmount Float          @default(0)
-  commissionType   CommissionType @default(PERCENTAGE) // Same as discountType from Coupons
-  commissionValue  Float          @default(10) // Same as discountValue from Coupons
-  totalEarned      Float          @default(0)
-  totalPaid        Float          @default(0)
-  business         Business       @relation(fields: [businessId], references: [id])
-  payments         Payment[]
+  id                String             @id @default(cuid())
+  businessId        String
+  name              String
+  email             String             @unique
+  phone             String?
+  code              String             @unique
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+  createdBy         String?
+  updatedBy         String?
+  additionalAmount  Float              @default(0)
+  commissionType    CommissionType     @default(PERCENTAGE) // Same as discountType from Coupons
+  commissionValue   Float              @default(10) // Same as discountValue from Coupons
+  totalEarned       Float              @default(0)
+  totalPaid         Float              @default(0)
+  business          Business           @relation(fields: [businessId], references: [id])
+  payments          Payment[]
   commissionCredits CommissionCredit[]
 }
 
@@ -255,10 +271,10 @@ model Enquiry {
 }
 
 model Payment {
-  id                 String            @id @default(cuid())
+  id                 String             @id @default(cuid())
   businessId         String
   amount             Float
-  currency           String            @default("USD")
+  currency           String             @default("USD")
   amountInINR        Float?
   exchangeRate       Float?
   status             String
@@ -271,22 +287,22 @@ model Payment {
   couponId           String?
   referrerStudentId  String?
   razorpayOrderId    String?
-  razorpayPaymentId  String?           @unique
+  razorpayPaymentId  String?            @unique
   razorpaySignature  String?
-  acceptedTerms      Boolean           @default(false)
+  acceptedTerms      Boolean            @default(false)
   acceptedTermsAt    DateTime?
-  createdAt          DateTime          @default(now())
-  updatedAt          DateTime          @updatedAt
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
   createdBy          String?
   updatedBy          String?
-  agent              Agent?            @relation(fields: [agentId], references: [id])
-  business           Business          @relation(fields: [businessId], references: [id])
-  coupon             Coupon?           @relation(fields: [couponId], references: [id])
-  invoice            Invoice?          @relation(fields: [invoiceId], references: [id])
-  project            Project?          @relation(fields: [projectId], references: [id])
-  student            Student?          @relation("StudentPayments", fields: [studentId], references: [id])
-  referrerStudent    Student?          @relation("ReferrerStudentPayments", fields: [referrerStudentId], references: [id])
-  courseEnrollment   CourseEnrollment? @relation(fields: [courseEnrollmentId], references: [id])
+  agent              Agent?             @relation(fields: [agentId], references: [id])
+  business           Business           @relation(fields: [businessId], references: [id])
+  coupon             Coupon?            @relation(fields: [couponId], references: [id])
+  invoice            Invoice?           @relation(fields: [invoiceId], references: [id])
+  project            Project?           @relation(fields: [projectId], references: [id])
+  student            Student?           @relation("StudentPayments", fields: [studentId], references: [id])
+  referrerStudent    Student?           @relation("ReferrerStudentPayments", fields: [referrerStudentId], references: [id])
+  courseEnrollment   CourseEnrollment?  @relation(fields: [courseEnrollmentId], references: [id])
   commissionCredits  CommissionCredit[]
 }
 
@@ -294,7 +310,7 @@ model Payment {
 // student). Source of truth for earnings — Agent.totalEarned / Student.totalEarned
 // are derived aggregates kept in sync in the same transaction.
 model CommissionCredit {
-  id                String       @id @default(cuid())
+  id                String         @id @default(cuid())
   paymentId         String
   agentId           String?
   referrerStudentId String?
@@ -303,13 +319,13 @@ model CommissionCredit {
   rateValue         Float
   saleAmountUsd     Float
   amountUsd         Float
-  status            CreditStatus @default(EARNED)
-  backfilled        Boolean      @default(false)
+  status            CreditStatus   @default(EARNED)
+  backfilled        Boolean        @default(false)
   reversedAt        DateTime?
-  createdAt         DateTime     @default(now())
-  payment           Payment      @relation(fields: [paymentId], references: [id])
-  agent             Agent?       @relation(fields: [agentId], references: [id])
-  referrerStudent   Student?     @relation("StudentCommissionCredits", fields: [referrerStudentId], references: [id])
+  createdAt         DateTime       @default(now())
+  payment           Payment        @relation(fields: [paymentId], references: [id])
+  agent             Agent?         @relation(fields: [agentId], references: [id])
+  referrerStudent   Student?       @relation("StudentCommissionCredits", fields: [referrerStudentId], references: [id])
 
   @@unique([paymentId, agentId])
   @@unique([paymentId, referrerStudentId])

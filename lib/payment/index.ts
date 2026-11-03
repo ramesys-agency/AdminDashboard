@@ -1,4 +1,5 @@
 import prisma, { TransactionClient } from "@/lib/prisma";
+import { assignInvoiceNumber } from "@/lib/invoice/numbering";
 import { Prisma } from "@prisma/client";
 import { sendEnrollmentConfirmationEmail, sendReferralEarningEmail } from "@/lib/email";
 import { getUsdToInrRate } from "@/lib/exchange";
@@ -234,10 +235,13 @@ export async function createPayment(data: {
   }
 
   const run = async (db: TransactionClient) => {
-    // Create invoice first
+    // Create invoice first, reserving its number in the same transaction
+    const issuedAt = new Date();
     const invoice = await db.invoice.create({
       data: {
         businessId,
+        invoiceNumber: await assignInvoiceNumber(db, businessId, issuedAt),
+        createdAt: issuedAt,
         amount,
         status: data.status === "COMPLETED" ? "PAID" : "PENDING",
         dueDate: new Date(),

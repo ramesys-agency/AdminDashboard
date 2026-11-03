@@ -1,14 +1,14 @@
 import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/api/handler";
-import { getInvoiceById } from "@/lib/invoice";
+import { getInvoiceDocument } from "@/lib/invoice";
 
 export const GET = withAuth(async (req, context) => {
   const { id } = await context.params;
-  const invoice = await getInvoiceById(id as string);
+  const result = await getInvoiceDocument(id as string);
   
-  if (!invoice) {
+  if (!result) {
     return NextResponse.json({ error: "Invoice not found" }, { status: 404 });
   }
   
-  return NextResponse.json(invoice);
+  return NextResponse.json({ ...result.invoice, document: result.document });
 });

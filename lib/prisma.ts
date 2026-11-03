@@ -53,7 +53,7 @@ export type TransactionClient = Omit<
   '$connect' | '$disconnect' | '$on' | '$transaction' | '$use' | '$extends'
 >
 
-const PRISMA_CACHE_KEY = 'prisma_v3' // increment when schema changes to bust HMR cache
+const PRISMA_CACHE_KEY = 'prisma_v4' // increment when schema changes to bust HMR cache
 const globalForPrisma = global as unknown as { [key: string]: ExtendedPrismaClient }
 
 const prisma = globalForPrisma[PRISMA_CACHE_KEY] ?? createPrismaClient()

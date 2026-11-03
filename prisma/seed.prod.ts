@@ -154,6 +154,7 @@ async function resetDatabase() {
   await prisma.payment.deleteMany({});
   await prisma.courseEnrollment.deleteMany({});
   await prisma.invoice.deleteMany({});
+  await prisma.invoiceCounter.deleteMany({});
   await prisma.courseBatch.deleteMany({});
   await prisma.course.deleteMany({});
   await prisma.coupon.deleteMany({});
