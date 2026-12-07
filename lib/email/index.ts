@@ -21,6 +21,8 @@ export interface EnrollmentEmailData {
   paidAt: Date;
   whatsappGroupUrl?: string | null;
   batchName?: string | null;
+  /** Workshop purchase: "seat confirmed" wording, batch shown as the session, and only the batch's own group link. */
+  isWorkshop?: boolean;
   /** The student's own referral code — renders the Refer & Earn section when set */
   referralCode?: string | null;
   /** Human-readable discount the referred friend gets, e.g. "10%" or "$10" */
@@ -41,7 +43,10 @@ export async function sendEnrollmentConfirmationEmail(data: EnrollmentEmailData)
     timeStyle: "short",
   });
 
-  const resolvedWhatsappUrl = data.whatsappGroupUrl || process.env.WHATSAPP_GROUP_URL || null;
+  // A workshop must never fall back to the general course group: its batch carries its own group link.
+  const resolvedWhatsappUrl = data.isWorkshop
+    ? data.whatsappGroupUrl || null
+    : data.whatsappGroupUrl || process.env.WHATSAPP_GROUP_URL || null;
   const whatsappSection = resolvedWhatsappUrl
     ? `
       <tr>
@@ -49,8 +54,8 @@ export async function sendEnrollmentConfirmationEmail(data: EnrollmentEmailData)
           <table width="100%" cellpadding="0" cellspacing="0">
             <tr>
               <td>
-                <p style="margin: 0 0 4px 0; font-size: 12px; font-weight: 700; color: #16a34a; text-transform: uppercase; letter-spacing: 0.08em;">Join Your Batch Community</p>
-                <p style="margin: 0 0 16px 0; font-size: 14px; color: #374151;">Connect with your batchmates and get course updates on WhatsApp.</p>
+                <p style="margin: 0 0 4px 0; font-size: 12px; font-weight: 700; color: #16a34a; text-transform: uppercase; letter-spacing: 0.08em;">${data.isWorkshop ? "Join the Workshop WhatsApp Group" : "Join Your Batch Community"}</p>
+                <p style="margin: 0 0 16px 0; font-size: 14px; color: #374151;">${data.isWorkshop ? "The session joining details and any updates are shared in this group. Please join before the workshop." : "Connect with your batchmates and get course updates on WhatsApp."}</p>
                 <a href="${resolvedWhatsappUrl}" style="display: inline-block; background: #25d366; color: #ffffff; text-decoration: none; font-weight: 700; font-size: 14px; padding: 12px 24px; border-radius: 8px;">
                   Join WhatsApp Group →
                 </a>
@@ -91,7 +96,7 @@ export async function sendEnrollmentConfirmationEmail(data: EnrollmentEmailData)
     : "";
 
   const batchRow = data.batchName
-    ? `<tr><td style="padding: 10px 0; border-bottom: 1px solid #f3f4f6;"><span style="font-size: 13px; color: #6b7280; font-weight: 500;">Batch</span></td><td style="padding: 10px 0; border-bottom: 1px solid #f3f4f6; text-align: right;"><span style="font-size: 13px; color: #111827; font-weight: 600;">${data.batchName}</span></td></tr>`
+    ? `<tr><td style="padding: 10px 0; border-bottom: 1px solid #f3f4f6;"><span style="font-size: 13px; color: #6b7280; font-weight: 500;">${data.isWorkshop ? "Session" : "Batch"}</span></td><td style="padding: 10px 0; border-bottom: 1px solid #f3f4f6; text-align: right;"><span style="font-size: 13px; color: #111827; font-weight: 600;">${data.batchName}</span></td></tr>`
     : "";
 
   const html = `<!DOCTYPE html>
@@ -112,7 +117,7 @@ export async function sendEnrollmentConfirmationEmail(data: EnrollmentEmailData)
             <td style="background: linear-gradient(135deg, #ea580c 0%, #f97316 100%); border-radius: 16px 16px 0 0; padding: 40px 32px; text-align: center;">
               <p style="margin: 0 0 8px 0; font-size: 28px; font-weight: 900; color: #ffffff; letter-spacing: -0.5px;">VYDHRA</p>
               <div style="display: inline-block; background: rgba(255,255,255,0.2); border-radius: 100px; padding: 6px 20px; margin-top: 8px;">
-                <p style="margin: 0; font-size: 12px; font-weight: 700; color: #ffffff; text-transform: uppercase; letter-spacing: 0.1em;">✓ Enrollment Confirmed</p>
+                <p style="margin: 0; font-size: 12px; font-weight: 700; color: #ffffff; text-transform: uppercase; letter-spacing: 0.1em;">${data.isWorkshop ? "✓ Seat Confirmed" : "✓ Enrollment Confirmed"}</p>
               </div>
             </td>
           </tr>
@@ -120,7 +125,7 @@ export async function sendEnrollmentConfirmationEmail(data: EnrollmentEmailData)
           <!-- Body -->
           <tr>
             <td style="background: #ffffff; padding: 40px 32px;">
-              <h1 style="margin: 0 0 8px 0; font-size: 26px; font-weight: 800; color: #111827;">You're enrolled, ${data.studentName}! 🎉</h1>
+              <h1 style="margin: 0 0 8px 0; font-size: 26px; font-weight: 800; color: #111827;">${data.isWorkshop ? `You're in, ${data.studentName}! 🎉` : `You're enrolled, ${data.studentName}! 🎉`}</h1>
               <p style="margin: 0 0 32px 0; font-size: 15px; color: #6b7280; line-height: 1.6;">
                 Your payment was successful and your spot in <strong style="color: #111827;">${data.courseName}</strong> is confirmed. We're excited to have you on board!
               </p>
@@ -180,7 +185,9 @@ export async function sendEnrollmentConfirmationEmail(data: EnrollmentEmailData)
   await transporter.sendMail({
     from: `"Vydhra" <${process.env.SMTP_FROM || process.env.SMTP_USER}>`,
     to: data.studentEmail,
-    subject: `You're enrolled in ${data.courseName} – Vydhra`,
+    subject: data.isWorkshop
+      ? `Your seat is confirmed: ${data.courseName} – Vydhra`
+      : `You're enrolled in ${data.courseName} – Vydhra`,
     html,
   });
 }

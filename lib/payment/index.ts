@@ -5,6 +5,13 @@ import { sendEnrollmentConfirmationEmail, sendReferralEarningEmail } from "@/lib
 import { getUsdToInrRate } from "@/lib/exchange";
 import { getVydhraBusinessId } from "@/lib/business";
 
+/** Workshops are sold as courses whose `details.kind` is "WORKSHOP" (e.g. the ₹99 AI Power User workshop). */
+function isWorkshopCourse(details: unknown): boolean {
+  return Boolean(
+    details && typeof details === "object" && (details as Record<string, unknown>).kind === "WORKSHOP",
+  );
+}
+
 export type GetPaymentsParams = {
   page?: number;
   limit?: number;
@@ -452,14 +459,14 @@ export async function completePaymentAndEnrollment(params: {
     courseId
       ? prisma.course.findUnique({
           where: { id: courseId },
-          select: { name: true, description: true },
+          select: { name: true, description: true, details: true },
         })
       : null,
     prisma.courseEnrollment.findUnique({
       where: { id: enrollmentId },
       select: {
         batch: { select: { name: true, whatsappGroupUrl: true } },
-        course: { select: { name: true, description: true } },
+        course: { select: { name: true, description: true, details: true } },
       },
     }),
   ]);
@@ -506,6 +513,7 @@ export async function completePaymentAndEnrollment(params: {
       paidAt: payment.createdAt,
       batchName: enrollmentData?.batch?.name ?? null,
       whatsappGroupUrl: enrollmentData?.batch?.whatsappGroupUrl ?? null,
+      isWorkshop: isWorkshopCourse(courseData.details),
       referralCode: buyerReferralCode,
       referralDiscountText,
       referralCommissionText,
