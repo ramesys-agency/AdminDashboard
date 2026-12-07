@@ -3,6 +3,7 @@ import { Prisma } from "@prisma/client";
 import { getVydhraBusinessId } from "@/lib/business";
 import { isCodeTaken } from "@/lib/referral";
 import { baseFromInclusive, getWorkshopSettings } from "@/lib/workshop/settings";
+import { MIN_ORDER_TOTAL, quoteTotals } from "@/lib/pricing";
 
 // A workshop is a Vydhra course with details.kind = "WORKSHOP" and one batch (its session).
 // Settings are split across: Course (name), details JSON (switches, display price), CoursePricing (INR base
@@ -234,8 +235,13 @@ export async function createWorkshopCoupon(
   if (input.discountType === "PERCENTAGE" && input.discountValue >= 100) {
     throw new Error("Percentage discount must be below 100%");
   }
-  if (input.discountType === "FLAT" && price && input.discountValue >= baseFromInclusive(price)) {
-    throw new Error("Flat discount must be less than the price before GST");
+  if (price) {
+    // The gateway's minimum order is ₹1, so the discounted price incl. GST must stay at or above it.
+    const base = baseFromInclusive(price);
+    const discount = input.discountType === "PERCENTAGE" ? (base * input.discountValue) / 100 : input.discountValue;
+    if (quoteTotals(base, Math.min(discount, base), "INR").total < MIN_ORDER_TOTAL) {
+      throw new Error("This discount takes the price below ₹1, the minimum for online payment");
+    }
   }
 
   return prisma.coupon.create({

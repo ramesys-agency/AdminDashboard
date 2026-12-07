@@ -140,6 +140,11 @@ export async function resolveCodeAndQuote(params: {
   }
 
   const quote = quoteTotals(basePrice, discountAmount, currency);
+  // Razorpay won't create an order below 1 unit (₹1 / $1), so a code can't take the total under that.
+  if (quote.total < MIN_ORDER_TOTAL) {
+    const min = currency.toUpperCase() === "INR" ? "₹1" : "$1";
+    return { valid: false, error: `This code takes the price below the ${min} minimum for online payment` };
+  }
   return {
     valid: true,
     kind,
@@ -152,6 +157,9 @@ export async function resolveCodeAndQuote(params: {
     ...quote,
   };
 }
+
+/** The smallest total the payment gateway accepts, in major units (Razorpay: 100 paise / cents). */
+export const MIN_ORDER_TOTAL = 1;
 
 /** Subtotal → GST → total for a given currency (GST applies to INR only). */
 export function quoteTotals(basePrice: number, discountAmount: number, currency: string) {
