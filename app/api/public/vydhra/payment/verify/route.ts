@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import crypto from "crypto";
-import { completePaymentAndEnrollment } from "@/lib/payment";
+import { completePaymentAndEnrollment, getEnrollmentWhatsappUrl } from "@/lib/payment";
 import { ensureStudentReferralCode, getReferralSettings } from "@/lib/referral";
 import Razorpay from "razorpay";
 
@@ -113,6 +113,9 @@ export async function POST(req: Request) {
       console.error("[PUBLIC /payment/verify] Referral code generation failed:", err);
     }
 
+    // Shown on the success page; only returned once the payment is verified.
+    const whatsappGroupUrl = await getEnrollmentWhatsappUrl(enrollmentId).catch(() => null);
+
     return NextResponse.json({
       success: true,
       paymentId: result.payment.id,
@@ -123,6 +126,7 @@ export async function POST(req: Request) {
       course: result.course,
       paidAt: result.payment.createdAt,
       referral,
+      whatsappGroupUrl,
     });
   } catch (error: unknown) {
     console.error("[PUBLIC /payment/verify] Error:", error);

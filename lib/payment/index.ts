@@ -283,6 +283,15 @@ export async function createPayment(data: {
   return tx ? run(tx) : prisma.$transaction(run);
 }
 
+/** The WhatsApp group a paid enrollment should join: its batch's link, else the general WHATSAPP_GROUP_URL. */
+export async function getEnrollmentWhatsappUrl(enrollmentId: string): Promise<string | null> {
+  const enrollment = await prisma.courseEnrollment.findUnique({
+    where: { id: enrollmentId },
+    select: { batch: { select: { whatsappGroupUrl: true } } },
+  });
+  return enrollment?.batch?.whatsappGroupUrl || process.env.WHATSAPP_GROUP_URL || null;
+}
+
 export async function completePaymentAndEnrollment(params: {
   amount: number;
   currency: string;

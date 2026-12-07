@@ -43,10 +43,8 @@ export async function sendEnrollmentConfirmationEmail(data: EnrollmentEmailData)
     timeStyle: "short",
   });
 
-  // A workshop must never fall back to the general course group: its batch carries its own group link.
-  const resolvedWhatsappUrl = data.isWorkshop
-    ? data.whatsappGroupUrl || null
-    : data.whatsappGroupUrl || process.env.WHATSAPP_GROUP_URL || null;
+  // The batch's own group link, else the general group from WHATSAPP_GROUP_URL.
+  const resolvedWhatsappUrl = data.whatsappGroupUrl || process.env.WHATSAPP_GROUP_URL || null;
   const whatsappSection = resolvedWhatsappUrl
     ? `
       <tr>
