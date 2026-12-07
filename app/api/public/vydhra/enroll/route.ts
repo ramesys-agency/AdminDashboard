@@ -15,6 +15,30 @@ const razorpay = new Razorpay({
 
 const SUPPORTED_CURRENCIES = ["USD", "INR"];
 
+// The Razorpay SDK rejects with plain objects ({ statusCode, error: { description } }), not Errors.
+type RazorpayFailure = { statusCode?: number; error?: { description?: string } };
+
+function describeError(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  const rp = error as RazorpayFailure | null;
+  if (rp?.error?.description) return `Payment gateway error: ${rp.error.description}`;
+  return "Internal server error";
+}
+
+/** Creates the order, retrying once on a network error or a Razorpay 5xx/429 (a transient failure). */
+async function createRazorpayOrder(params: Parameters<typeof razorpay.orders.create>[0]) {
+  try {
+    return await razorpay.orders.create(params);
+  } catch (error) {
+    const status = (error as RazorpayFailure | null)?.statusCode;
+    const transient = status === undefined || status === 429 || status >= 500;
+    if (!transient) throw error;
+    console.warn("[PUBLIC /enroll] Razorpay order failed, retrying once:", error);
+    await new Promise((r) => setTimeout(r, 800));
+    return razorpay.orders.create(params);
+  }
+}
+
 export async function POST(req: Request) {
   try {
     const body = await req.json();
@@ -189,7 +213,7 @@ export async function POST(req: Request) {
     const amountInPaise = Math.round(total * 100);
     const receipt = `rcpt_${enrollment.id.slice(-8)}_${Date.now().toString(36)}`;
 
-    const order = await razorpay.orders.create({
+    const order = await createRazorpayOrder({
       amount: amountInPaise,
       currency,
       receipt,
@@ -223,7 +247,6 @@ export async function POST(req: Request) {
     });
   } catch (error: unknown) {
     console.error("[PUBLIC /enroll] Error:", error);
-    const message = error instanceof Error ? error.message : "Internal server error";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ error: describeError(error) }, { status: 500 });
   }
 }
