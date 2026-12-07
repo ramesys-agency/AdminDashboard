@@ -5,6 +5,7 @@ import { getUsdToInrRate, resolvePrice } from "@/lib/exchange";
 import { resolveCodeAndQuote, quoteTotals } from "@/lib/pricing";
 import { getVydhraBusinessId } from "@/lib/business";
 import { isCourseComingSoon } from "@/lib/course/status";
+import { getWorkshopSettings, isWorkshopDetails } from "@/lib/workshop/settings";
 import Razorpay from "razorpay";
 
 const razorpay = new Razorpay({
@@ -90,6 +91,17 @@ export async function POST(req: Request) {
       );
     }
 
+    // --- Workshops: the admin's open/closed switch, and the session (batch) is required ---
+    const isWorkshop = isWorkshopDetails(course.details);
+    if (isWorkshop) {
+      if (!getWorkshopSettings(course.details).registrationOpen) {
+        return NextResponse.json({ error: "Registration for this workshop is closed." }, { status: 400 });
+      }
+      if (!batchId) {
+        return NextResponse.json({ error: "Workshop session is required" }, { status: 400 });
+      }
+    }
+
     // --- Validate batch if provided ---
     let batch:
       | { id: string; maxSeats: number | null; courseId: string; pricing: { currency: string; amount: number }[] }
@@ -146,6 +158,7 @@ export async function POST(req: Request) {
         currency,
         email,
         usdToInrRate,
+        course: { id: course.id, details: course.details },
       });
 
       if (!quote.valid) {

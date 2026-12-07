@@ -9,7 +9,8 @@ import { PrismaClient } from "@prisma/client";
 //   - INR price 83.90 → the backend adds 18% GST → ₹99.00 charged, i.e. ₹99 inclusive of taxes.
 //   - One batch for the session; its WhatsApp group link is what the confirmation email sends.
 //
-// Idempotent: re-running updates the same rows. The WhatsApp link is only changed when the env var is set.
+// Idempotent: re-running never overwrites settings managed in the admin's Workshops tab (only the
+// WhatsApp link, and only when the env var is set). Day-to-day changes belong in that tab.
 //
 // Run with:
 //   WORKSHOP_WHATSAPP_GROUP_URL="https://chat.whatsapp.com/..." npx tsx --env-file=.env scripts/create-workshop-course.ts
@@ -43,24 +44,36 @@ async function main() {
     description: "A 2-hour live online workshop on practical AI: prompting, context, reusable assistants and AI agents.",
   };
 
-  const course = await prisma.course.upsert({
-    where: { slug: SLUG },
-    create: { businessId: business.id, slug: SLUG, name: TITLE, description: details.description, details },
-    update: { name: TITLE, description: details.description, details },
-  });
+  // Re-runs never overwrite what the admin's Workshops tab manages (title, price, switches, session).
+  const existingCourse = await prisma.course.findUnique({ where: { slug: SLUG } });
+  if (existingCourse) {
+    const current = (existingCourse.details ?? {}) as Record<string, unknown>;
+    await prisma.course.update({
+      where: { id: existingCourse.id },
+      data: { details: { ...current, kind: "WORKSHOP", listed: false, landingPage: details.landingPage } },
+    });
+  }
+  const course =
+    existingCourse ??
+    (await prisma.course.create({
+      data: {
+        businessId: business.id,
+        slug: SLUG,
+        name: TITLE,
+        description: details.description,
+        details: { ...details, priceInclTax: 99, registrationOpen: true },
+      },
+    }));
 
-  await prisma.coursePricing.upsert({
-    where: { courseId_currency: { courseId: course.id, currency: "INR" } },
-    create: { courseId: course.id, currency: "INR", amount: PRICE_INR_EXCL_GST },
-    update: { amount: PRICE_INR_EXCL_GST },
-  });
+  if (!existingCourse) {
+    await prisma.coursePricing.create({ data: { courseId: course.id, currency: "INR", amount: PRICE_INR_EXCL_GST } });
+  }
 
-  const existing = await prisma.courseBatch.findFirst({ where: { courseId: course.id, name: BATCH.name } });
+  const existing = await prisma.courseBatch.findFirst({ where: { courseId: course.id }, orderBy: { startDate: "desc" } });
   const batch = existing
-    ? await prisma.courseBatch.update({
-        where: { id: existing.id },
-        data: { ...BATCH, ...(whatsappGroupUrl && { whatsappGroupUrl }) },
-      })
+    ? whatsappGroupUrl
+      ? await prisma.courseBatch.update({ where: { id: existing.id }, data: { whatsappGroupUrl } })
+      : existing
     : await prisma.courseBatch.create({
         data: { courseId: course.id, ...BATCH, status: "UPCOMING", whatsappGroupUrl: whatsappGroupUrl ?? null },
       });

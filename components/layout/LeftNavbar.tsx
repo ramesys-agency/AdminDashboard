@@ -15,6 +15,7 @@ import {
   UserCircle,
   Loader2,
   Settings,
+  Presentation,
 } from "lucide-react";
 
 const vydhraLinks = [
@@ -22,6 +23,7 @@ const vydhraLinks = [
   { name: "Students", href: "/students", icon: Users },
   { name: "Agents", href: "/agents", icon: UserCircle },
   { name: "Courses", href: "/courses", icon: GraduationCap },
+  { name: "Workshops", href: "/workshops", icon: Presentation },
   { name: "Invoices", href: "/invoices", icon: FileText },
   { name: "Payments", href: "/payments", icon: CreditCard },
   { name: "Coupons", href: "/coupons", icon: Ticket },

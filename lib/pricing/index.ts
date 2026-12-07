@@ -1,6 +1,7 @@
 import prisma from "@/lib/prisma";
 import { getVydhraBusinessId } from "@/lib/business";
 import { resolveStudentReferral } from "@/lib/referral";
+import { getWorkshopSettings, isWorkshopDetails } from "@/lib/workshop/settings";
 
 export const INR_GST_RATE = 0.18;
 
@@ -40,6 +41,8 @@ export async function resolveCodeAndQuote(params: {
   /** Buyer email — blocks self-use of a referral code when provided. */
   email?: string | null;
   usdToInrRate: number;
+  /** The course being bought. Course-scoped coupons and workshop code rules need it. */
+  course?: { id: string; details: unknown } | null;
 }): Promise<QuoteResolution> {
   const { basePrice, usdToInrRate } = params;
   const currency = params.currency.toUpperCase();
@@ -64,7 +67,19 @@ export async function resolveCodeAndQuote(params: {
     include: { discounts: true },
   });
 
+  const workshop = params.course && isWorkshopDetails(params.course.details)
+    ? getWorkshopSettings(params.course.details)
+    : null;
+
   if (coupon) {
+    // Course-scoped coupon (e.g. a workshop code): only for that course.
+    if (coupon.courseId && coupon.courseId !== params.course?.id) {
+      return { valid: false, error: "This code isn't valid for this course" };
+    }
+    // Workshops take only their own coupons unless general coupons are switched on.
+    if (workshop && !coupon.courseId && !workshop.acceptGeneralCoupons) {
+      return { valid: false, error: "This code isn't valid for this workshop" };
+    }
     if (coupon.maxUses !== null && coupon.currentUses >= coupon.maxUses) {
       return { valid: false, error: "This coupon has reached its usage limit" };
     }
@@ -94,6 +109,9 @@ export async function resolveCodeAndQuote(params: {
     }
   } else {
     // Not a coupon — try to resolve as a student referral code
+    if (workshop && !workshop.acceptReferralCodes) {
+      return { valid: false, error: "Invalid or expired coupon code" };
+    }
     const referral = await resolveStudentReferral(normalizedCode);
     if (!referral) {
       return { valid: false, error: "Invalid or expired coupon code" };

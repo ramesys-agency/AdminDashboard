@@ -147,6 +147,7 @@ model Course {
   enrollments CourseEnrollment[]
   batches     CourseBatch[]
   pricing     CoursePricing[]
+  coupons     Coupon[]
 }
 
 model CoursePricing {
@@ -235,13 +236,18 @@ model Coupon {
   maxUses     Int?
   currentUses Int              @default(0)
   validUntil  DateTime?
+  /// Set = the code works only for this course (e.g. a workshop). Null = valid for every course.
+  courseId    String?
   createdAt   DateTime         @default(now())
   updatedAt   DateTime         @updatedAt
   createdBy   String?
   updatedBy   String?
   business    Business         @relation(fields: [businessId], references: [id])
+  course      Course?          @relation(fields: [courseId], references: [id], onDelete: SetNull)
   payments    Payment[]
   discounts   CouponDiscount[]
+
+  @@index([courseId])
 }
 
 model CouponDiscount {
